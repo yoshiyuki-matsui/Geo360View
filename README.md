@@ -300,3 +300,55 @@ krpano is not bundled. If you use the legacy krpano path locally, place your own
 - [DESIGN.md](DESIGN.md): English design notes.
 - [CHANGELOG.md](CHANGELOG.md): release notes.
 - [samples/README.md](samples/README.md): sample data policy and input notes.
+
+
+## Video Tutorials
+See this YouTube PlayList
+https://www.youtube.com/playlist?list=PLQasSXrvNwtk
+
+
+・Geo360View GNSSVideoSync
+https://youtu.be/MMu-mNE8nkc
+
+How to sync mp4 videos and GPX using Geo360View.
+
+・Load GPX and mp4
+・Specify the Shift number on the load/process tab (the default is 0), and press the Process button to set the sync point.
+・Select the control/preview tab and click on the camera point.
+・Click any shooting point on the map
+・Compare the shooting location and images in the 360 viewer
+・If the positions don't match, change the Shift number on the load/process tab and press the Process button to adjust the sync point.
+
+
+・Geo360View AddKP
+https://youtu.be/Tp6HQvdE53g
+
+How to link shooting points and reference points in Geo360View
+
+・When selecting GPX or MP4, also specify the reference point CSV at the same time.
+・Reference point information is added to the shooting points that were generated.
+・The attribute information assigned on the 360 viewer is displayed as an overlay.
+・By setting the Nav mode on the Control/Preview tab to Reference Matched, you can selectively view only the shooting points that match the reference points.
+
+
+・Geo360View AddMarking
+https://youtu.be/Y6MNWewtOd4
+
+How to mark a viewpoint in the 360 viewer with Geo360View
+
+・By double-clicking any point in the 360 view, your viewpoint will be saved to the database.
+・The saved viewpoint information is stored as a table in the Session→Geo360 Markings layer.
+・By setting the Nav mode to Marking on the Control/Preview tab, you can selectively navigate only to the marked shooting locations.
+
+
+・Geo360View AddMarkings and SaveSnapShot
+https://youtu.be/YS9xIxcztcg
+
+How to mark a viewpoint in the 360 viewer on Geo360View and save a snapshot
+
+・By double-clicking any point in the 360 view, your viewpoint will be saved to the database.
+・The saved viewpoint information is stored as a table in the Session→Geo360 Markings layer.
+・By setting the Nav mode to Marking on the Control/Preview tab, you can selectively navigate only to the marked shooting locations.
+・If you press the Save Snapshot button at the top of the 360 viewer, a still image snapshot of the current view angle and zoom level will be saved. The save location is in a folder with the same name as the video file you specified, under which there is a 'snapshots' folder.
+・The saved snapshot images have the latitude and longitude of the shooting point added in EXIF format.
+
