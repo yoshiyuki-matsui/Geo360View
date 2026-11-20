@@ -307,48 +307,52 @@ See this YouTube PlayList
 https://www.youtube.com/playlist?list=PLQasSXrvNwtk
 
 
-・Geo360View GNSSVideoSync
+Geo360View Tutorial: Synchronize MP4 Video with a GPX Track
 https://youtu.be/MMu-mNE8nkc
 
-How to sync mp4 videos and GPX using Geo360View.
+Align recorded video with a GPX track and review shooting locations on a map.
 
-・Load GPX and mp4
-・Specify the Shift number on the load/process tab (the default is 0), and press the Process button to set the sync point.
-・Select the control/preview tab and click on the camera point.
-・Click any shooting point on the map
-・Compare the shooting location and images in the 360 viewer
-・If the positions don't match, change the Shift number on the load/process tab and press the Process button to adjust the sync point.
+1. Load your GPX and MP4 files.
+2. On the Load/Process tab, leave Shift (frame offset) at its default value of 0, then click Process.
+3. Open the Control/Preview tab and select a shooting point on the map.
+4. Compare the mapped location with the scene shown in the viewer.
+5. If they do not align, adjust Shift on the Load/Process tab and click Process again. Repeat until the video and track align.
 
+———
 
-・Geo360View AddKP
+Geo360View Tutorial: Link Reference Points to Video Locations
 https://youtu.be/Tp6HQvdE53g
 
-How to link shooting points and reference points in Geo360View
+Match reference points—such as KP markers or facilities—to shooting points, and display their information in the 360 viewer.
 
-・When selecting GPX or MP4, also specify the reference point CSV at the same time.
-・Reference point information is added to the shooting points that were generated.
-・The attribute information assigned on the 360 viewer is displayed as an overlay.
-・By setting the Nav mode on the Control/Preview tab to Reference Matched, you can selectively view only the shooting points that match the reference points.
+1. Select your GPX, MP4, and reference point CSV files, then click Process.
+2. Reference point attributes are added to the matched shooting points.
+3. The matched reference information appears as an overlay in the 360 viewer.
+4. On the Control/Preview tab, set Nav mode to Reference Matched to navigate only through matched shooting points.
 
+———
 
-・Geo360View AddMarking
+Geo360View Tutorial: Save and Restore Viewpoints in 360 Video
 https://youtu.be/Y6MNWewtOd4
 
-How to mark a viewpoint in the 360 viewer with Geo360View
+Bookmark points of interest in a 360 scene and return to the saved viewing direction and zoom.
 
-・By double-clicking any point in the 360 view, your viewpoint will be saved to the database.
-・The saved viewpoint information is stored as a table in the Session→Geo360 Markings layer.
-・By setting the Nav mode to Marking on the Control/Preview tab, you can selectively navigate only to the marked shooting locations.
+1. Double-click a location in the 360 viewer to create a Marking.
+2. Markings are saved in the database and listed under Session → Geo360 Markings.
+3. On the Control/Preview tab, set Nav mode to Marking to navigate through saved Markings and restore their viewpoints.
 
+———
 
-・Geo360View AddMarkings and SaveSnapShot
+Geo360View Tutorial: Save Viewpoints and GPS-Tagged Snapshots
 https://youtu.be/YS9xIxcztcg
 
-How to mark a viewpoint in the 360 viewer on Geo360View and save a snapshot
+Save a viewpoint in a 360 video and export the current view as a GPS-tagged still image.
 
-・By double-clicking any point in the 360 view, your viewpoint will be saved to the database.
-・The saved viewpoint information is stored as a table in the Session→Geo360 Markings layer.
-・By setting the Nav mode to Marking on the Control/Preview tab, you can selectively navigate only to the marked shooting locations.
-・If you press the Save Snapshot button at the top of the 360 viewer, a still image snapshot of the current view angle and zoom level will be saved. The save location is in a folder with the same name as the video file you specified, under which there is a 'snapshots' folder.
-・The saved snapshot images have the latitude and longitude of the shooting point added in EXIF format.
+1. Double-click a location in the 360 viewer to create a Marking.
+2. Markings are saved under Session → Geo360 Markings.
+3. Set Nav mode to Marking on the Control/Preview tab to revisit saved viewpoints.
+4. Click Save Snapshot at the top of the viewer to save an image using the current viewing direction and zoom.
+5. Snapshots are saved in the snapshots subfolder inside the video’s output folder, which has the same name as the video.
+6. Each snapshot includes the camera’s latitude and longitude in its EXIF metadata. These coordinates identify the shooting location, not the position of the object shown.
+
 
