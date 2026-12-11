@@ -2,6 +2,11 @@
 
 This file records user-visible changes for Geo360 View.
 
+## 0.5.8
+
+- QGISのGeo360Viewメニューに「ヘルプとフィードバック」を追加。GitHubの使い方、YouTubeの動画チュートリアル、GitHub Discussionsをブラウザーで開ける。
+- 英語版READMEに動画チュートリアルを追加し、案内を更新。
+
 ## 0.5.7 - 2026-11-01
 
 - GPX/MP4の再処理で新しいVideo GPX Pointsを追加した際、管理中の以前の撮影点レイヤを自動削除。POI・マーキングは保持し、生成失敗時は以前のレイヤを保持する。古い撮影点のクリックツールと終了時保存の参照も解除する。

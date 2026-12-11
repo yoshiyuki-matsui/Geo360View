@@ -48,6 +48,7 @@ MESSAGES = {
         "video_end_reached": "The end of the video has been reached. Last frame: {last}.",
         "frame_read_failed": "Frame read failed. frame={frame}. Check the video file.",
         "frame_saved": "Frame saved. frame={frame}; total={total:.3f}s; path={path}",
+        "help_link_open_failed": "Could not open the browser. Open this address manually: {url}",
         "images_dir_failed": "Image folder could not be created. Check output folder permission. {error}",
         "input_validation_failed": "Input validation failed. {errors}",
         "kp_match_failed": "Reference matching failed. Check the reference CSV format. {error}",
@@ -94,6 +95,7 @@ MESSAGES = {
         "video_end_reached": "動画の終端です。最終フレームは{last}です。",
         "frame_read_failed": "フレームを読み込めませんでした。frame={frame}。動画ファイルを確認してください。",
         "frame_saved": "フレームを保存しました。frame={frame}; total={total:.3f}s; path={path}",
+        "help_link_open_failed": "ブラウザーを開けませんでした。次のアドレスを手動で開いてください。{url}",
         "images_dir_failed": "画像フォルダを作成できません。出力フォルダの権限を確認してください。{error}",
         "input_validation_failed": "入力値の検証に失敗しました。{errors}",
         "kp_match_failed": "参照点マッチングに失敗しました。参照点CSV形式を確認してください。{error}",
@@ -132,6 +134,10 @@ MESSAGES = {
 UI_TEXTS = {
     "en": {
         "ui.action.exit": "Exit",
+        "ui.action.discussions": "Questions and Feedback (GitHub Discussions)",
+        "ui.action.user_guide": "User Guide (GitHub)",
+        "ui.action.video_tutorials": "Video Tutorials (YouTube)",
+        "ui.menu.help": "Help and Feedback",
         "ui.action.open_viewer": "Open 360Viewer",
         "ui.action.start": "Control Panel",
         "ui.button.browse": "Browse",
@@ -192,6 +198,10 @@ UI_TEXTS = {
     },
     "ja": {
         "ui.action.exit": "終了",
+        "ui.action.discussions": "質問・ご意見（GitHub Discussions）",
+        "ui.action.user_guide": "使い方（GitHub）",
+        "ui.action.video_tutorials": "動画チュートリアル（YouTube）",
+        "ui.menu.help": "ヘルプとフィードバック",
         "ui.action.open_viewer": "360Viewer起動",
         "ui.action.start": "操作パネル",
         "ui.button.browse": "選択",

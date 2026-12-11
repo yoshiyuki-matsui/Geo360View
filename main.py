@@ -15,7 +15,7 @@ from qgis.PyQt.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QSpinBox
 )
 from qgis.PyQt.QtCore import (
-    QSettings, QTimer, Qt
+    QSettings, QTimer, Qt, QUrl
 )
 from qgis.core import (
     QgsVectorLayer, QgsFeature, QgsGeometry, QgsPointXY,
@@ -86,6 +86,9 @@ from .viewer_controller import ViewerControllerMixin
 from .video_frames import open_video_capture
 
 QAction = getattr(QtWidgets, "QAction", None) or QtGui.QAction
+
+GEO360VIEW_GITHUB_URL = "https://github.com/yoshiyuki-matsui/Geo360View"
+VIDEO_TUTORIALS_URL = "https://www.youtube.com/playlist?list=PLQasSXrvNwtk"
 
 GPKG_FRAME_LAYER_NAME = "video_gpx_points"
 GPKG_MARKING_LAYER_NAME = "geo360_markings"
@@ -194,6 +197,7 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
         self.viewer_action = None
         self.new_job_action = None
         self.exit_action = None
+        self.help_menu = None
         self.viewer_process = None
         self.viewer_browser_opened = False
         app = QtWidgets.QApplication.instance()
@@ -840,6 +844,7 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
         self.iface.addPluginToMenu(PLUGIN_TITLE, self.action)
         self.iface.addPluginToMenu(PLUGIN_TITLE, self.new_job_action)
         self.iface.addPluginToMenu(PLUGIN_TITLE, self.exit_action)
+        self.addHelpMenu()
 
         # ツールバーにアクションを追加
         self.toolbar = self.iface.addToolBar(PLUGIN_TITLE)
@@ -848,6 +853,23 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
         self.toolbar.addAction(self.new_job_action)
         self.toolbar.addAction(self.exit_action)
         self._gui_initialized = True
+
+    def addHelpMenu(self):
+        self.help_menu = QtWidgets.QMenu(self.uiText("ui.menu.help"), self)
+        guide_path = "/blob/main/README_ja.md" if self.message_locale == "ja" else "#readme"
+        links = (
+            ("ui.action.user_guide", f"{GEO360VIEW_GITHUB_URL}{guide_path}"),
+            ("ui.action.video_tutorials", VIDEO_TUTORIALS_URL),
+            ("ui.action.discussions", f"{GEO360VIEW_GITHUB_URL}/discussions"),
+        )
+        for key, url in links:
+            action = self.help_menu.addAction(self.uiText(key))
+            action.triggered.connect(lambda checked=False, url=url: self.openHelpLink(url))
+        self.iface.addPluginToMenu(PLUGIN_TITLE, self.help_menu.menuAction())
+
+    def openHelpLink(self, url):
+        if not QtGui.QDesktopServices.openUrl(QUrl(url)):
+            self.notifyWarning("help_link_open_failed", url=url)
 
     def frameKeyboardNavigationActive(self):
         """現在のQGIS状態でキーボードフレーム移動を有効にしてよいかを返す。"""
@@ -5215,6 +5237,10 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
             self.iface.removePluginMenu(PLUGIN_TITLE, self.new_job_action)
         if self.exit_action is not None:
             self.iface.removePluginMenu(PLUGIN_TITLE, self.exit_action)
+        if self.help_menu is not None:
+            self.iface.removePluginMenu(PLUGIN_TITLE, self.help_menu.menuAction())
+            self.help_menu.deleteLater()
+            self.help_menu = None
 
         # ツールバーを削除
         if self.toolbar and self.toolbar.parent() is not None:
