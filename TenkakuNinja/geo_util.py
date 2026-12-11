@@ -1,5 +1,7 @@
 """GPX読込、時刻表記ゆれ吸収、フレーム補間のユーティリティ。"""
 
+from bisect import bisect_left
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 import math
 import re
@@ -266,7 +268,136 @@ def _parse_gpx_time(value):
     return None
 
 
-def read_gpx(gpx_path, diagnostics=False):
+RECORDING_NS = "{nsc}"
+
+
+def _finite_number(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _serial_number(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _acceleration_peak_time(peak, recording_id, anchors):
+    """同じ記録・区間で前後の測位点が確認できたピークだけを時刻へ対応付ける。"""
+    if peak is None or peak.get("alignment_quality") not in (
+        "host_receive_interpolated", "simulated_host_receive",
+    ) or peak.get("gpx_recording_id") != recording_id:
+        return None
+    low = _serial_number(peak.get("gpx_serial_before"))
+    high = _serial_number(peak.get("gpx_serial_after"))
+    estimate = _finite_number(peak.get("gpx_serial_estimate_ms"))
+    before = anchors.get((recording_id, low))
+    after = anchors.get((recording_id, high))
+    if before is None or after is None or estimate is None:
+        return None
+    if not low <= estimate <= high or after < before:
+        return None
+    return before + (after - before) * ((estimate - low) / (high - low) if high > low else 0)
+
+
+def _recording_gpx_events(segment, namespace, samples):
+    """既知のGPX拡張の速度と、フレームへ対応付けられる記録イベントを読む。"""
+    ns = RECORDING_NS
+    events = []
+    anchors = {}
+    for point in segment.findall(namespace + "trkpt"):
+        extensions = point.find(namespace + "extensions")
+        if extensions is None:
+            continue
+        extension = extensions.find(ns + "extension")
+        path = f"{ns}extension/{ns}sensor/{ns}velocity"
+        speed = _finite_number(extensions.findtext(path) or extensions.findtext(ns + "velocity"))
+        if speed is not None and speed >= 0:
+            samples[point]["speed_kmh"] = speed
+        if extension is None:
+            continue
+
+        timestamp = _parse_gpx_time(point.findtext(namespace + "time"))
+        lat, lon = _finite_number(point.get("lat")), _finite_number(point.get("lon"))
+        timing = extension.find(ns + "timing")
+        reliable = timing is None or (
+            timing.findtext(ns + "reason") in ("ok", "audio_late")
+            and timing.findtext(ns + "sample") == "current"
+        )
+        located = (timestamp is not None and reliable and lat is not None and lon is not None
+                   and -90 <= lat <= 90 and -180 <= lon <= 180)
+        serial = _serial_number(extension.findtext(ns + "serial"))
+        recording_id = extension.findtext(f"{ns}imu/{ns}recording_id")
+        if serial is not None and recording_id:
+            key = (recording_id, serial)
+            anchors[key] = timestamp if located and key not in anchors else None
+        value = extension.findtext(f"{ns}user/{ns}input", "").strip()
+        if located and value:
+            # 旧形式では押したキーの1桁コードを連結して1測位点に記録する。
+            codes = list(value) if value.isascii() and value.isdigit() else [value]
+            events.extend((timestamp, {"kind": "observation", "code": code}) for code in codes)
+
+    acceleration_events = [
+        (summary.get("recording_id"), event)
+        for summary in segment.findall(f"{namespace}extensions/{ns}imu_summary")
+        if summary.get("recording_id") and summary.findtext(ns + "state") == "finished"
+        for event in summary.findall(ns + "acceleration_event")
+    ]
+    ids = Counter((recording_id, event.get("id")) for recording_id, event in acceleration_events)
+    for recording_id, event in acceleration_events:
+        event_id = event.get("id")
+        if not event_id or ids[(recording_id, event_id)] != 1:
+            continue
+        peak = event.find(ns + "peak")
+        timestamp = _acceleration_peak_time(peak, recording_id, anchors)
+        axis = event.get("axis", "").lower()
+        peak_g = _finite_number(event.get("peak_g"))
+        if timestamp is not None and axis in ("x", "y", "z") and peak_g is not None:
+            details = {"kind": "acceleration", "id": event_id, "axis": axis, "peak_g": peak_g}
+            threshold = _finite_number(event.get("threshold_g"))
+            if threshold is not None and threshold > 0:
+                details["threshold_g"] = threshold
+            events.append((timestamp, details))
+    return events
+
+
+def _gpx_display_details(root):
+    """標準GPXの点属性と、既知の名前空間にある記録属性を読み込む。"""
+    namespace = root.tag[:-3] if root.tag.endswith("}gpx") else ""
+    if root.tag != namespace + "gpx" or namespace not in (
+        "", "{http://www.topografix.com/GPX/1/0}", "{http://www.topografix.com/GPX/1/1}",
+    ):
+        return {}, [], []
+
+    def details(point):
+        return {
+            name: value.strip()
+            for name in ("ele", "name", "cmt", "desc")
+            if (value := point.findtext(namespace + name)) and value.strip()
+        }
+
+    samples = {}
+    for path in (("trk", "trkseg", "trkpt"), ("rte", "rtept")):
+        for point in root.findall("/".join(namespace + name for name in path)):
+            samples[point] = details(point)
+
+    waypoints = []
+    for point in root.findall(namespace + "wpt"):
+        timestamp = _parse_gpx_time(point.findtext(namespace + "time"))
+        fields = details(point)
+        if timestamp is not None and fields:
+            waypoints.append((timestamp, fields))
+    events = []
+    for segment in root.findall(f"{namespace}trk/{namespace}trkseg"):
+        events.extend(_recording_gpx_events(segment, namespace, samples))
+    return samples, waypoints, events
+
+
+def read_gpx(gpx_path, diagnostics=False, include_overlay=False):
     """GPXファイルから時刻付きtrkpt/rteptを読み込む。
 
     標準GPXの `<time>` だけでなく、extensions配下や属性値にある独自時刻も候補として扱う。
@@ -274,6 +405,8 @@ def read_gpx(gpx_path, diagnostics=False):
     tree = ET.parse(gpx_path)
     root = tree.getroot()
 
+    samples, waypoints, events = _gpx_display_details(root) if include_overlay else ({}, [], [])
+    sample_details = {}
     gpx_points = []
     point_count = 0
     missing_time_count = 0
@@ -309,15 +442,22 @@ def read_gpx(gpx_path, diagnostics=False):
             continue
 
         gpx_points.append((time_value, lat, lon))
+        if include_overlay:
+            sample_details[(time_value, lat, lon)] = samples.get(point, {})
 
     gpx_points.sort()
-    if diagnostics:
-        return gpx_points, {
+    if diagnostics or include_overlay:
+        info = {
             "point_count": point_count,
             "missing_time_count": missing_time_count,
             "bad_time_count": bad_time_count,
             "time_samples": time_samples,
         }
+        if include_overlay:
+            info["sample_details"] = [sample_details[point] for point in gpx_points]
+            info["waypoints"] = waypoints
+            info["events"] = events
+        return gpx_points, info
     return gpx_points
 
 
@@ -345,6 +485,30 @@ def time_to_frame(seconds, fps, drop_frame=None, rounding="round"):
         frame_num = round(seconds * fps)
 
     return int(frame_num)
+
+
+def gpx_overlay_details(rows, gpx_points, gpx_info, fps):
+    """既存の同期済み行に、実測点の属性と対応する時刻付きウェイポイントを対応付ける。"""
+    sample_details = gpx_info["sample_details"]
+    times = [point[0] for point in gpx_points]
+    timed_details = {}
+    for key in ("waypoints", "events"):
+        for timestamp, details in gpx_info[key]:
+            if times[0] <= timestamp <= times[-1]:
+                frame = time_to_frame((timestamp - times[0]).total_seconds(), fps)
+                timed_details.setdefault(frame, {}).setdefault(key, []).append(details)
+
+    result = {}
+    for frame, source_frame, timestamp, _lat, _lon in rows:
+        index = bisect_left(times, timestamp)
+        if index and (index == len(times) or timestamp - times[index - 1] <= times[index] - timestamp):
+            index -= 1
+        fields = sample_details[index]
+        if source_frame in timed_details:
+            fields = {**fields, **timed_details[source_frame]}
+        if fields:
+            result[frame] = fields
+    return result
 
 
 def is_drop_frame_fps(fps):

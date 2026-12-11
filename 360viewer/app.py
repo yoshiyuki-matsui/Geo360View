@@ -377,8 +377,10 @@ def frame_csv_candidates(video: str) -> list[Path]:
     cfg = load_config()
     stem = Path(video).stem
     session_dir = cfg["session_json_path"].resolve().parent
+    output_stem = re.sub(r"[^0-9A-Za-z_.-]+", "_", stem).strip("_") or "video_gpx"
     paths = [
         session_dir / f"{stem}_frames.csv",
+        session_dir / f"{output_stem}_frames.csv",
         cfg["video_dir"] / f"{stem}_frames.csv",
     ]
     navigation_paths = [
@@ -483,8 +485,8 @@ def load_matched_frame_record(video: str, frame_index: int) -> dict[str, Any] | 
     return None
 
 
-def load_frame_position_record(video: str, frame_index: int) -> dict[str, Any] | None:
-    """frames CSVから現在フレームの撮影点座標を返す。"""
+def load_frame_csv_row(video: str, frame_index: int) -> dict[str, Any] | None:
+    """frames CSVから現在フレームの行を返す。"""
     path = first_present_path(frame_csv_candidates(video))
     if not path:
         return None
@@ -501,21 +503,106 @@ def load_frame_position_record(video: str, frame_index: int) -> dict[str, Any] |
                 row_frame = int((row.get(frame_field) or "").strip())
             except ValueError:  # nosec B112 - skip invalid item and continue scanning remaining records
                 continue
-            if row_frame != int(frame_index):
-                continue
-            lat = parse_optional_float(row.get("aligned_latitude"))
-            lon = parse_optional_float(row.get("aligned_longitude"))
-            if lat is None or lon is None:
-                lat = parse_optional_float(row.get("latitude"))
-                lon = parse_optional_float(row.get("longitude"))
-            if lat is None or lon is None:
-                return None
-            return {
-                "latitude": lat,
-                "longitude": lon,
-                "source": "frames_csv",
-            }
+            if row_frame == frame_index:
+                if row.get("video") and row["video"] != video:
+                    return None
+                return row
     return None
+
+
+def frame_position_from_row(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not row:
+        return None
+    lat = parse_optional_float(row.get("aligned_latitude"))
+    lon = parse_optional_float(row.get("aligned_longitude"))
+    if lat is None or lon is None:
+        lat = parse_optional_float(row.get("latitude"))
+        lon = parse_optional_float(row.get("longitude"))
+    if lat is None or lon is None:
+        return None
+    return {"latitude": lat, "longitude": lon, "source": "frames_csv"}
+
+
+def load_frame_position_record(video: str, frame_index: int) -> dict[str, Any] | None:
+    return frame_position_from_row(load_frame_csv_row(video, frame_index))
+
+
+def validate_gpx_info(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+
+    def point_fields(point: dict[str, Any]) -> dict[str, Any]:
+        fields = {
+            key: point[key].strip()
+            for key in ("name", "cmt", "desc")
+            if isinstance(point.get(key), str) and point[key].strip()
+        }
+        elevation = parse_optional_float(point.get("ele"))
+        if elevation is not None and math.isfinite(elevation):
+            fields["ele"] = elevation
+        return fields
+
+    fields = point_fields(value)
+    timestamp = value.get("timestamp")
+    if isinstance(timestamp, str) and timestamp.strip():
+        fields["timestamp"] = timestamp.strip()
+    latitude = parse_optional_float(value.get("latitude"))
+    longitude = parse_optional_float(value.get("longitude"))
+    if latitude is not None and longitude is not None and -90 <= latitude <= 90 and -180 <= longitude <= 180:
+        fields.update(latitude=latitude, longitude=longitude)
+    waypoints = value.get("waypoints")
+    if isinstance(waypoints, list):
+        points = [point_fields(point) for point in waypoints if isinstance(point, dict)]
+        if any(points):
+            fields["waypoints"] = [point for point in points if point]
+    speed = parse_optional_float(value.get("speed_kmh"))
+    if speed is not None and math.isfinite(speed) and speed >= 0:
+        fields["speed_kmh"] = speed
+    events = value.get("events")
+    if isinstance(events, list):
+        events = [validate_gpx_event(event) for event in events]
+        if any(events):
+            fields["events"] = [event for event in events if event]
+    return fields or None
+
+
+def validate_gpx_event(event: Any) -> dict[str, Any] | None:
+    if not isinstance(event, dict):
+        return None
+    if event.get("kind") == "observation":
+        code = event.get("code")
+        return {"kind": "observation", "code": code.strip()} if isinstance(code, str) and code.strip() else None
+    if event.get("kind") != "acceleration":
+        return None
+    axis, event_id = event.get("axis"), event.get("id")
+    peak = parse_optional_float(event.get("peak_g"))
+    if axis not in ("x", "y", "z") or not isinstance(event_id, str) or not event_id.strip():
+        return None
+    if peak is None or not math.isfinite(peak):
+        return None
+    fields = {"kind": "acceleration", "id": event_id, "axis": axis, "peak_g": peak}
+    threshold = parse_optional_float(event.get("threshold_g"))
+    if threshold is not None and math.isfinite(threshold) and threshold > 0:
+        fields["threshold_g"] = threshold
+    return fields
+
+
+def gpx_info_for_frame(video: str, frame_index: int, row: dict[str, Any] | None) -> dict[str, Any] | None:
+    command = read_command()
+    if same_video_frame(command, video, frame_index) and "gpx_info" in command:
+        return validate_gpx_info(command["gpx_info"])
+    if not row:
+        return None
+    try:
+        fields = json.loads(row.get("gpx_details") or "{}")
+    except ValueError:
+        fields = {}
+    if not isinstance(fields, dict):
+        fields = {}
+    fields["timestamp"] = row.get("timestamp")
+    fields["latitude"] = row.get("latitude")
+    fields["longitude"] = row.get("longitude")
+    return validate_gpx_info(fields)
 
 
 def neighbor_frames(frames: list[int], current: int) -> tuple[int | None, int | None]:
@@ -535,6 +622,7 @@ def navigation_payload(video: str, frame_index: int) -> dict[str, Any]:
     """現在フレームに対するWEBビューア用ナビゲーション状態を返す。"""
     frames = load_matched_frames(video)
     prev_frame, next_frame = neighbor_frames(frames, frame_index)
+    row = load_frame_csv_row(video, frame_index)
     return {
         "video": video,
         "frame_index": frame_index,
@@ -543,7 +631,8 @@ def navigation_payload(video: str, frame_index: int) -> dict[str, Any]:
         "matched_csv_exists": matched_frames_path(video).is_file(),
         "matched_frame_count": len(frames),
         "reference": load_matched_frame_record(video, frame_index),
-        "frame_position": load_frame_position_record(video, frame_index),
+        "frame_position": frame_position_from_row(row),
+        "gpx_info": gpx_info_for_frame(video, frame_index, row),
     }
 
 
@@ -746,7 +835,7 @@ def save_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
         frame_position = load_frame_position_record(video, frame_index)
     gps = snapshot_gps(payload, frame_position)
     now = datetime.now().astimezone()
-    description = json.dumps({
+    metadata = {
         "app": "Geo360View",
         "video": video,
         "frame_index": frame_index,
@@ -759,7 +848,13 @@ def save_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
             "zoom": payload.get("zoom"),
             "viewer_projection": payload.get("viewer_projection"),
         },
-    }, ensure_ascii=True, separators=(",", ":"))[:60000]
+    }
+    gpx_info = validate_gpx_info(payload.get("gpx_info"))
+    if gpx_info is not None:
+        with_gpx = json.dumps({**metadata, "gpx_info": gpx_info}, ensure_ascii=True, separators=(",", ":"))
+        if len(with_gpx) <= 60000:
+            metadata["gpx_info"] = gpx_info
+    description = json.dumps(metadata, ensure_ascii=True, separators=(",", ":"))[:60000]
     jpeg_bytes = insert_exif(
         jpeg_bytes,
         minimal_exif_payload(
@@ -1169,6 +1264,8 @@ def state_from_navigation_payload(payload: dict[str, Any]) -> dict[str, Any]:
     frame_position = validate_frame_position_payload(payload.get("frame_position"))
     if frame_position:
         state["frame_position"] = frame_position
+    if "gpx_info" in payload:
+        state["gpx_info"] = validate_gpx_info(payload["gpx_info"])
     if "targets" in payload:
         targets = validate_targets_payload(payload.get("targets"))
         state["targets"] = targets
@@ -1224,7 +1321,7 @@ def build_viewer_html(
     psv_core_js_url = f"/static/vendor/photo-sphere-viewer/core/index.module.js?v={PSV_VENDOR_VERSION}"
     psv_markers_js_url = f"/static/vendor/photo-sphere-viewer/markers-plugin/index.module.js?v={PSV_VENDOR_VERSION}"
     psv_three_js_url = f"/static/vendor/photo-sphere-viewer/three/three.module.js?v={PSV_VENDOR_VERSION}"
-    bootstrap_json = json.dumps(bootstrap, ensure_ascii=False).replace("</", "<\\/")
+    bootstrap_json = json.dumps(bootstrap, ensure_ascii=False).replace("<", "\\u003c")
     krpano_script = (
         '  <script src="/static/vendor/krpano/krpano.js"></script>\n'
         if viewer_engine == VIEWER_ENGINE_KRPANO and krpano_available
@@ -1270,6 +1367,7 @@ def build_viewer_html(
       <button id="nextButton" type="button">Next</button>
       <button id="viewHoldButton" class="view-hold-toggle" type="button" aria-pressed="false">Lock</button>
       <button id="radarHudToggleButton" class="hud-toggle" type="button" aria-expanded="true">HUD</button>
+      <button id="gpxInfoToggleButton" type="button" aria-controls="gpxInfoOverlay" aria-pressed="true">GPX info</button>
       <button id="snapshotButton" class="snapshot-button" type="button">Save snapshot</button>
       <button id="debugToggleButton" class="debug-toggle" type="button" aria-expanded="false">Log</button>
       <div class="readout">
@@ -1296,6 +1394,10 @@ def build_viewer_html(
         <circle id="lockGuideEndpoint" class="lock-guide-endpoint" r="5" />
       </svg>
       <div id="clickTargetMarker" class="click-target-marker" hidden></div>
+      <aside id="gpxInfoOverlay" class="gpx-info-overlay" aria-label="GPX info" hidden>
+        <strong>GPX info</strong>
+        <ul id="gpxInfoLines"></ul>
+      </aside>
       <div id="referenceOverlay" class="reference-overlay" hidden>
         <div id="referenceOverlayLabel" class="reference-overlay-label"></div>
         <div id="referenceOverlayMeta" class="reference-overlay-meta"></div>
@@ -1320,6 +1422,7 @@ def build_viewer_html(
   <script>
     window.VIEWER_BOOTSTRAP = {bootstrap_json};
   </script>
+  <script src="/static/gpx_info.js"></script>
   {viewer_script}
 </body>
 </html>
@@ -1646,7 +1749,8 @@ class ViewerHandler(BaseHTTPRequestHandler):
         frames = load_matched_frames(video)
         prev_frame, next_frame = neighbor_frames(frames, frame_index)
         reference = load_matched_frame_record(video, frame_index)
-        frame_position = load_frame_position_record(video, frame_index)
+        frame_row = load_frame_csv_row(video, frame_index)
+        frame_position = frame_position_from_row(frame_row)
         if frame_position is None and same_video_frame(session, video, frame_index):
             frame_position = validate_frame_position_payload(session.get("frame_position"))
         video_exists = video_path(video).is_file()
@@ -1675,6 +1779,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
             "next_frame": next_frame,
             "reference": reference,
             "frame_position": frame_position,
+            "gpx_info": gpx_info_for_frame(video, frame_index, frame_row),
             "frame_url": frame_url,
             "scene_url": scene_url,
             "krpano_available": krpano_available,

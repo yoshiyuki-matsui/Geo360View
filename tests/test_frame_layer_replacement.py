@@ -10,7 +10,10 @@ from unittest.mock import Mock
 def load_methods(namespace):
     path = Path(__file__).resolve().parents[1] / "main.py"
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    names = {"addLayer", "removePreviousFrameLayers"}
+    names = {
+        "addLayer", "removePreviousFrameLayers", "gpxEventNavigationTarget",
+        "navigationEdgeTargetFrame", "navigationTargetFrame", "steppedFrame",
+    }
     methods = [node for owner in tree.body if isinstance(owner, ast.ClassDef)
                for node in owner.body if isinstance(node, ast.FunctionDef) and node.name in names]
     module = ast.Module(body=[ast.ClassDef(name="UnderTest", bases=[], keywords=[],
@@ -33,6 +36,8 @@ class FrameLayerReplacementTests(unittest.TestCase):
         self.new_layer.id.return_value = "new"
         self.new_layer.dataProvider.return_value = self.provider
         namespace = {"QgsProject": SimpleNamespace(instance=lambda: self.project),
+                     "GPX_EVENT_GROUP": "GPX Events",
+                     "GPX_EVENT_NAVIGATION": {"observation": "gpx_observation", "acceleration": "gpx_acceleration"},
                      "QgsVectorLayer": Mock(return_value=self.new_layer),
                      "QgsField": Mock(), "QgsFeature": Mock(),
                      "QgsGeometry": Mock(), "QgsPointXY": Mock(),
@@ -42,6 +47,7 @@ class FrameLayerReplacementTests(unittest.TestCase):
         self.target = load_methods(namespace)
         self.target.created_layer_ids = []
         self.target.frame_layer_id = None
+        self.target.gpx_event_layer_ids = {}
         self.target.frame_click_tool = None
         self.target.save_on_exit_layer_ids = set()
         self.target.loaded_layer_feature_counts = {}
@@ -53,7 +59,8 @@ class FrameLayerReplacementTests(unittest.TestCase):
         self.target.resolveKpMatches = lambda rows: ([None] * len(rows), 0, None)
         self.target.processFrameShiftValue = lambda: 0
         for name in ("createLayerSpatialIndex", "markLayerSaveOnExit", "notifyInfo",
-                     "notifyWarning", "exportFrameData", "showError"):
+                     "notifyWarning", "exportFrameData", "showError", "addGpxEventLayers",
+                     "removeLayerTreeGroupIfEmpty", "syncNavigationLayerForMode"):
             setattr(self.target, name, Mock())
 
     def add_old(self, layer_id, name="Video GPX Points", is_frame=True, tracked=True):
@@ -121,6 +128,33 @@ class FrameLayerReplacementTests(unittest.TestCase):
         self.target.addLayer([(1, 1, None, 35, 137)])
         self.project.removeMapLayers.assert_not_called()
         self.assertEqual(self.target.frame_layer_id, "new")
+
+    def test_success_removes_owned_event_layers_with_old_frame_layer(self):
+        self.add_old("old")
+        event_layer = self.add_old("event", "Observations", False)
+        self.add_old("unrelated", "Observations", False, tracked=False)
+        self.target.frame_layer_id = "old"
+        self.target.gpx_event_layer_ids = {"observation": "event"}
+        self.target.frame_click_tool = SimpleNamespace(layer=event_layer)
+        self.target.addLayer([(1, 1, None, 35, 137)])
+        self.assertEqual(set(self.project.removeMapLayers.call_args.args[0]), {"old", "event"})
+        self.target.deactivateClickMode.assert_called_once_with(show_message=False)
+        self.assertEqual(self.target.gpx_event_layer_ids, {})
+
+    def test_event_navigation_uses_only_matching_layer_frames(self):
+        layer = Mock()
+        self.target.gpxEventLayerForMode = Mock(return_value=layer)
+        self.target.collectNavigationConfig = lambda: SimpleNamespace(mode="gpx_observation", step=1, fast_step=2)
+        self.target.layerFrames = lambda selected: [2, 7, 11] if selected is layer else []
+        self.target.currentFrameValue = lambda: 2
+        self.target.findFeatureByFrame = lambda frame: f"camera:{frame}"
+        self.assertEqual(self.target.navigationEdgeTargetFrame(-1), (2, "camera:2"))
+        self.assertEqual(self.target.navigationEdgeTargetFrame(1), (11, "camera:11"))
+        self.assertEqual(self.target.navigationTargetFrame(1), (7, "camera:7"))
+        self.assertEqual(self.target.navigationTargetFrame(1, fast=True), (11, "camera:11"))
+        self.assertEqual(self.target.navigationTargetFrame(-1), (None, None))
+        self.target.gpxEventLayerForMode.assert_called_with("gpx_observation")
+        layer.selectByExpression.assert_called_with('"frame" = 11')
 
 
 if __name__ == "__main__":

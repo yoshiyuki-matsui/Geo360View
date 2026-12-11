@@ -6,6 +6,8 @@ This file records user-visible changes for Geo360 View.
 
 - QGISのGeo360Viewメニューに「ヘルプとフィードバック」を追加。GitHubの使い方、YouTubeの動画チュートリアル、GitHub Discussionsをブラウザーで開ける。
 - 英語版READMEに動画チュートリアルを追加し、案内を更新。
+- 360ビューアに、同期したGPX情報のオーバーレイを追加。表示のオン・オフを切り替えられ、表示中の情報はスナップショットにも残る。
+- 対応するGPXの気づき・加速度超過を点レイヤとして表示し、Navでイベントフレームの静止画を確認できる。イベントは撮影点の `gpx_details` に保存し、GeoPackageを開き直したときにレイヤを復元する。
 
 ## 0.5.7 - 2026-11-01
 

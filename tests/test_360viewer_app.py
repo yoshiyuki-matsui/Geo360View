@@ -2,6 +2,7 @@
 
 import importlib.util
 import base64
+import csv
 import json
 import os
 import struct
@@ -604,6 +605,56 @@ class ViewerAppValidationTests(unittest.TestCase):
 
         self.assertEqual(payload["frame_position"]["latitude"], 35.1)
         self.assertEqual(payload["frame_position"]["longitude"], 136.2)
+
+    def test_navigation_resolves_gpx_details_for_current_video_and_frame(self):
+        timestamp = "2026-12-11T01:00:00.000Z"
+        path = self.temp_dir / "survey_frames.csv"
+        with path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["frame", "timestamp", "gpx_details", "video"])
+            writer.writerow([11, timestamp, json.dumps({
+                "ele": "0",
+                "name": "橋",
+                "speed_kmh": 0,
+                "events": [
+                    {"kind": "observation", "code": "3"},
+                    {"kind": "acceleration", "id": "e1", "axis": "z", "peak_g": "-1.3", "threshold_g": 1.2},
+                    {"kind": "acceleration", "id": "e2", "axis": "z", "peak_g": "NaN"},
+                ],
+                "waypoints": [{"cmt": "北側", "ele": "NaN"}],
+                "extensions": {"event": "hidden"},
+            }), "survey 現場.mp4"])
+            writer.writerow([12, timestamp, "{broken", "survey 現場.mp4"])
+        expected = {
+            "timestamp": timestamp, "ele": 0.0, "name": "橋", "waypoints": [{"cmt": "北側"}],
+            "speed_kmh": 0.0, "events": [
+                {"kind": "observation", "code": "3"},
+                {"kind": "acceleration", "id": "e1", "axis": "z", "peak_g": -1.3, "threshold_g": 1.2},
+            ],
+        }
+        self.assertEqual(self.app.navigation_payload("survey 現場.mp4", 11)["gpx_info"], expected)
+        self.assertEqual(self.app.navigation_payload("survey 現場.mp4", 12)["gpx_info"], {"timestamp": timestamp})
+        self.assertIsNone(self.app.navigation_payload("survey 現場.mp4", 13)["gpx_info"])
+        self.assertIsNone(self.app.navigation_payload("survey 別現場.mp4", 11)["gpx_info"])
+
+        command = self.app.state_from_navigation_payload({
+            "video": "survey 現場.mp4", "frame_index": 11, "gpx_info": {"name": "GPKG"},
+        })
+        self.app.write_command(command)
+        self.assertEqual(self.app.navigation_payload("survey 現場.mp4", 11)["gpx_info"], {"name": "GPKG"})
+        self.assertIsNone(self.app.navigation_payload("other.mp4", 11)["gpx_info"])
+        self.assertEqual(self.app.navigation_payload("survey 現場.mp4", 12)["gpx_info"], {"timestamp": timestamp})
+
+    def test_snapshot_exif_keeps_only_gpx_info_sent_with_snapshot(self):
+        jpeg = b"\xff\xd8\xff\xdb\x00C\x00" + b"\x00" * 64 + b"\xff\xd9"
+        payload = {
+            "video": "abc.mp4", "frame_index": 1,
+            "image_data": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii"),
+        }
+        saved = self.app.save_snapshot({**payload, "gpx_info": {"ele": 12.5}})
+        self.assertIn(b'"gpx_info":{"ele":12.5}', Path(saved["path"]).read_bytes())
+        saved = self.app.save_snapshot({**payload, "gpx_info": None})
+        self.assertNotIn(b'"gpx_info"', Path(saved["path"]).read_bytes())
 
     def test_save_snapshot_writes_jpeg_with_exif(self):
         """ブラウザから送られたJPEGをsnapshotsへ保存し、EXIF APP1を付与する。"""

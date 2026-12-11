@@ -29,6 +29,7 @@ except ImportError:
     QgsEditorWidgetSetup = None
 
 from .config import (
+    GPX_EVENT_NAVIGATION,
     validate_frame_extract_config,
     validate_navigation_config,
     validate_process_config,
@@ -95,6 +96,7 @@ GPKG_MARKING_LAYER_NAME = "geo360_markings"
 GPKG_LEGACY_TARGET_LAYER_NAME = "click_targets_360"
 GPKG_TARGET_LAYER_NAME = GPKG_MARKING_LAYER_NAME
 GPKG_CANDIDATE_LAYER_NAME = "poi_candidates_360"
+GPX_EVENT_GROUP = "GPX Events"
 GPKG_JOB_METADATA_TABLE = "gpx_video_processor_job_metadata"
 GPKG_JOB_METADATA_CREATE_SQL = """
 CREATE TABLE IF NOT EXISTS gpx_video_processor_job_metadata (
@@ -225,6 +227,7 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
         self.save_on_exit_layer_ids = set()
         self.loaded_layer_feature_counts = {}
         self.frame_layer_id = None
+        self.gpx_event_layer_ids = {}
         self.target_layer_id = None
         self.candidate_layer_id = None
         self.loaded_gpkg_path = ""
@@ -556,7 +559,8 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
         self.nav_mode.addItem("Marking", "marking")
         self.nav_mode.currentIndexChanged.connect(self.onNavigationModeChanged)
         self.applyHelp("ui.help.nav_mode", self.nav_label, self.nav_mode)
-        set_fixed_width(self.nav_mode, 146)
+        self.nav_mode.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.nav_mode.setMinimumWidth(146)
         self.nav_scope_label = QLabel("Scope:")
         self.nav_scope = QComboBox()
         self.nav_scope.addItem("Active layer", "active")
@@ -1666,7 +1670,8 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
         fields = self.layerFields(layer)
         if fields is None:
             return False
-        return fields.indexFromName("frame") >= 0 and fields.indexFromName("target_id") < 0
+        return (fields.indexFromName("frame") >= 0 and fields.indexFromName("target_id") < 0
+                and layer.id() not in self.gpx_event_layer_ids.values())
 
     def isViewerTargetLayer(self, layer):
         """360クリック投影点レイヤとして扱えるスキーマか確認する。"""
@@ -2409,6 +2414,7 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
         self.last_rows = []
         self.saved_viewer_target_keys = set()
         self.rebuildFramePositionCacheFromLayer(frame_layer)
+        self.addGpxEventLayers(frame_layer)
         picked_frames = self.pickedFrames()
         detection_frames = self.detectionFrames()
         first_frame = (
@@ -2796,6 +2802,8 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
     def preferredNavigationLayerForMode(self, mode):
         """指定Navモードに対応する既定レイヤを返す。"""
         mode = str(mode or "")
+        if mode in GPX_EVENT_NAVIGATION.values():
+            return self.gpxEventLayerForMode(mode)
         if mode in ("frame", "layer", "kp"):
             return self.activeFrameLayer()
         if self.isMarkingNavigationMode(mode):
@@ -2972,7 +2980,7 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
     def cleanupLayerTreeGroups(self):
         """このプラグインの空グループを片付ける。"""
         removed = False
-        for group_name in ("Session", "All_POIs"):
+        for group_name in ("Session", "All_POIs", GPX_EVENT_GROUP):
             removed = self.removeLayerTreeGroupIfEmpty(group_name) or removed
         return removed
 
@@ -4417,6 +4425,20 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
         target = frames[0] if direction < 0 else frames[-1]
         return target, self.findFeatureByFrame(target)
 
+    def gpxEventNavigationTarget(self, mode, direction, current=None, step_count=1):
+        """イベントが入ったフレームだけを、重複を除いて辿る。"""
+        layer = self.gpxEventLayerForMode(mode)
+        frames = self.layerFrames(layer)
+        if current is None:
+            target = frames[0 if direction < 0 else -1] if frames else None
+        else:
+            target = self.steppedFrame(frames, current, direction, step_count)
+        if target is None:
+            self.notifyWarning("no_gpx_event_frame")
+            return None, None
+        layer.selectByExpression(f'"frame" = {target}')
+        return target, self.findFeatureByFrame(target)
+
     def navigationEdgeTargetFrame(self, direction):
         """UIのナビモードに応じて、先頭/最後尾レコードのフレームと地物を返す。"""
         config = self.collectNavigationConfig()
@@ -4430,6 +4452,8 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
 
         if mode == "frame":
             return self.frameStepEdgeTarget(direction)
+        if mode in GPX_EVENT_NAVIGATION.values():
+            return self.gpxEventNavigationTarget(mode, direction)
 
         if mode == "kp":
             frames, path = self.matchedFrames()
@@ -4482,6 +4506,8 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
 
         if mode == "frame":
             return self.frameStepNavigationTarget(current_frame, direction, step_count)
+        if mode in GPX_EVENT_NAVIGATION.values():
+            return self.gpxEventNavigationTarget(mode, direction, current_frame, step_count)
 
         if mode == "kp":
             frames, path = self.matchedFrames()
@@ -4572,7 +4598,7 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
     def removePreviousFrameLayers(self):
         """新しい撮影点の追加成功後、管理中の古い撮影点レイヤだけを削除する。"""
         project = QgsProject.instance()
-        previous_ids = set()
+        previous_ids = set(self.gpx_event_layer_ids.values())
         for layer_id in self.created_layer_ids:
             layer = project.mapLayer(layer_id)
             if layer is not None and (
@@ -4591,6 +4617,7 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
             self.deactivateClickMode(show_message=False)
         # レイヤ削除でQGIS側のオブジェクトが破棄される前に参照を解除する。
         self.frame_layer_id = None
+        self.gpx_event_layer_ids.clear()
         self.created_layer_ids = [
             layer_id for layer_id in self.created_layer_ids if layer_id not in previous_ids
         ]
@@ -4598,10 +4625,14 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
         for layer_id in previous_ids:
             self.loaded_layer_feature_counts.pop(layer_id, None)
         project.removeMapLayers(list(previous_ids))
+        self.removeLayerTreeGroupIfEmpty(GPX_EVENT_GROUP)
 
     def removeGeneratedLayers(self):
         """このプラグインが生成したメモリレイヤだけをQGISプロジェクトから削除する。"""
         project = QgsProject.instance()
+        if (self.frame_click_tool is not None and self.frame_click_tool.layer is not None
+                and self.frame_click_tool.layer.id() in self.created_layer_ids):
+            self.deactivateClickMode(show_message=False)
         removed_count = 0
         remaining_layer_ids = []
 
@@ -4621,6 +4652,8 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
         self.save_on_exit_layer_ids = set()
         self.loaded_layer_feature_counts = {}
         self.saved_viewer_target_keys = set()
+        self.gpx_event_layer_ids.clear()
+        self.updateGpxEventNavigation()
         self.cleanupLayerTreeGroups()
         return removed_count
 
@@ -4881,7 +4914,7 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
 
     def activateClickMode(self):
         """参照用Video GPX Pointsレイヤをクリック待ち受け状態にする。"""
-        layer = self.activeFrameLayer()
+        layer = self.gpxEventLayerForMode(self.nav_mode.currentData()) or self.activeFrameLayer()
         if layer is None:
             self.notifyWarning("video_gpx_layer_missing")
             return
@@ -4939,12 +4972,13 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
         self.worker.start()
 
 
-    def addLayer(self, rows):
+    def addLayer(self, rows, gpx_details=None):
         """workerが生成したフレーム位置行をQGISレイヤへ変換して追加する。"""
         self.process_button.setEnabled(True)
         self.progress_bar.setValue(100)
         if self.session_closing:
             return
+        gpx_details = gpx_details or {}
 
         self.last_rows = rows
         self.frame_position_by_frame = {}
@@ -4977,6 +5011,7 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
                 QgsField("kp_latitude", QT_FIELD_DOUBLE),
                 QgsField("kp_longitude", QT_FIELD_DOUBLE),
                 QgsField("kp_match", QT_FIELD_INT),
+                QgsField("gpx_details", QT_FIELD_STRING),
             ])
             layer.updateFields()
 
@@ -5004,6 +5039,7 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
                     match["lat"] if match else None,
                     match["lon"] if match else None,
                     1 if match else 0,
+                    json.dumps(gpx_details[frame_num], ensure_ascii=False) if frame_num in gpx_details else None,
                 ])
                 features.append(feat)
 
@@ -5020,12 +5056,114 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
             self.created_layer_ids.append(layer.id())
             self.markLayerSaveOnExit(layer)
             self.frame_layer_id = layer.id()
+            self.addGpxEventLayers(layer, gpx_details)
             print("Layer added successfully.")
             self.notifyInfo("layer_added", count=len(features))
-            self.exportFrameData(rows, matches=matches, match_count=match_count)
+            self.exportFrameData(rows, matches=matches, match_count=match_count, gpx_details=gpx_details)
         else:
             print("No rows. Could not add layer.")
             self.notifyWarning("no_rows_layer")
+
+    def gpxEventLayerForMode(self, mode):
+        for kind, event_mode in GPX_EVENT_NAVIGATION.items():
+            if mode == event_mode:
+                layer_id = self.gpx_event_layer_ids.get(kind)
+                return QgsProject.instance().mapLayer(layer_id) if layer_id else None
+        return None
+
+    def updateGpxEventNavigation(self):
+        """イベントレイヤが存在する種類だけNavの選択肢に追加する。"""
+        nav = getattr(self, "nav_mode", None)
+        if nav is None:
+            return
+        current = nav.currentData()
+        blocked = nav.blockSignals(True)
+        try:
+            for kind, mode in GPX_EVENT_NAVIGATION.items():
+                index = nav.findData(mode)
+                if kind in self.gpx_event_layer_ids and index < 0:
+                    nav.addItem(self.uiText(f"ui.nav.gpx_{kind}"), mode)
+                elif kind not in self.gpx_event_layer_ids and index >= 0:
+                    nav.removeItem(index)
+            if current in GPX_EVENT_NAVIGATION.values() and nav.findData(current) < 0:
+                nav.setCurrentIndex(nav.findData("layer"))
+        finally:
+            nav.blockSignals(blocked)
+        if current in GPX_EVENT_NAVIGATION.values():
+            self.syncNavigationLayerForMode()
+
+    def addGpxEventLayers(self, frame_layer, gpx_details=None):
+        """撮影点のgpx_detailsを正本として、イベント種別ごとの読み取り専用レイヤを作る。"""
+        if (frame_layer is None or frame_layer.fields().indexFromName("gpx_details") < 0
+                or (gpx_details is not None and not any(value.get("events") for value in gpx_details.values()))):
+            self.updateGpxEventNavigation()
+            return
+
+        events_by_kind = {kind: [] for kind in GPX_EVENT_NAVIGATION}
+        for feature in frame_layer.getFeatures():
+            frame = self.targetFeatureFloat(feature, "frame")
+            if frame is None:
+                continue
+            if gpx_details is None:
+                raw = self.targetFeatureValue(feature, "gpx_details")
+                try:
+                    details = json.loads(raw) if isinstance(raw, str) and raw else {}
+                except ValueError:
+                    details = {}
+            else:
+                details = gpx_details.get(int(frame), {})
+            events = details.get("events") if isinstance(details, dict) else None
+            if not isinstance(events, list):
+                continue
+            for event in events:
+                kind = event.get("kind") if isinstance(event, dict) else None
+                if isinstance(kind, str) and kind in events_by_kind:
+                    events_by_kind[kind].append((int(frame), feature.geometry(), event))
+
+        project = QgsProject.instance()
+        for kind, events in events_by_kind.items():
+            if not events:
+                continue
+            name = self.uiText(f"ui.nav.gpx_{kind}")
+            layer = QgsVectorLayer(f"Point?crs={frame_layer.crs().authid()}", name, "memory")
+            provider = layer.dataProvider()
+            provider.addAttributes([
+                QgsField("frame", QT_FIELD_INT),
+                QgsField("event_kind", QT_FIELD_STRING),
+                QgsField("code", QT_FIELD_STRING),
+                QgsField("event_id", QT_FIELD_STRING),
+                QgsField("axis", QT_FIELD_STRING),
+                QgsField("peak_g", QT_FIELD_DOUBLE),
+                QgsField("threshold_g", QT_FIELD_DOUBLE),
+            ])
+            layer.updateFields()
+            features = []
+            for frame, geometry, event in events:
+                feature = QgsFeature(layer.fields())
+                feature.setGeometry(geometry)
+                feature.setAttributes([
+                    frame, kind, event.get("code"), event.get("id"), event.get("axis"),
+                    _parse_float(event.get("peak_g")), _parse_float(event.get("threshold_g")),
+                ])
+                features.append(feature)
+            added, _ = provider.addFeatures(features)
+            if not added:
+                self.notifyWarning("gpx_event_layer_failed", layer=name)
+                continue
+            symbol = layer.renderer().symbol()
+            symbol.setColor(QtGui.QColor("#2878b5" if kind == "observation" else "#e09020"))
+            symbol.setSize(3.8)
+            layer.updateExtents()
+            layer.setReadOnly(True)
+            node = self.addLayerToGroup(layer, GPX_EVENT_GROUP, checked=True)
+            if project.mapLayer(layer.id()) is None:
+                self.notifyWarning("gpx_event_layer_failed", layer=name)
+                continue
+            if node is not None:
+                node.parent().setExpanded(True)
+            self.created_layer_ids.append(layer.id())
+            self.gpx_event_layer_ids[kind] = layer.id()
+        self.updateGpxEventNavigation()
 
     def buildKpMatches(self, rows):
         """現在UIの参照点CSV/許容距離を使って最近接マッチングを実行する。"""
@@ -5039,7 +5177,7 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
         except Exception as e:
             return [None] * len(rows), 0, str(e)
 
-    def exportFrameData(self, rows, matches=None, match_count=None):
+    def exportFrameData(self, rows, matches=None, match_count=None, gpx_details=None):
         """全フレーム同期CSV、参照点ナビゲーションJSON/CSVを出力する。"""
         output_dir = self.resolvedOutputDir()
         try:
@@ -5084,6 +5222,8 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
             "kp_latitude",
             "kp_longitude",
             "kp_match",
+            "gpx_details",
+            "video",
         ]
 
         navigation_nodes = []
@@ -5093,6 +5233,7 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
                 writer.writeheader()
 
                 frame_shift = self.processFrameShiftValue()
+                video_name = os.path.basename(self.video_file)
                 for row_index, (frame_num, source_frame, timestamp, lat, lon) in enumerate(rows):
                     match = matches[row_index]
                     aligned_lat = match["lat"] if match else lat
@@ -5117,6 +5258,9 @@ class GPXVideoPlugin(ViewerControllerMixin, RadarMixin, FrameExtractMixin, QWidg
                         "kp_latitude": f"{match['lat']:.9f}" if match else "",
                         "kp_longitude": f"{match['lon']:.9f}" if match else "",
                         "kp_match": "1" if match else "0",
+                        "gpx_details": json.dumps(gpx_details[frame_num], ensure_ascii=False)
+                        if gpx_details and frame_num in gpx_details else "",
+                        "video": video_name,
                     })
 
                     if match:

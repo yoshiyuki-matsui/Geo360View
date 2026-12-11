@@ -76,6 +76,8 @@ Geo360 View is more than a playback viewer. It produces reusable intermediate ou
 - Show map-side and viewer-side HUD guides for orientation and distance cues.
 - Show matched reference attributes as an overlay in the viewer.
 - Save GPS-tagged snapshots with optional HUD/reference overlays.
+- Use **GPX info** in the viewer to show the synchronized track time and coordinates, available elevation and notes from the nearest recorded track point, and timed waypoints on their corresponding frames. Snapshots include this information when **GPX info** is on.
+- When a GPX contains supported recording events, select **Observations** or **Acceleration events** in **Nav** to step through the corresponding still frames. The event layers are reconstructed when the session GeoPackage is reopened.
 - Save and restore a GeoPackage work session.
 - Use Photo Sphere Viewer as the open viewer engine, with a krpano-compatible integration path kept for local evaluation.
 

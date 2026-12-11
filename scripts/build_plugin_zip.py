@@ -32,6 +32,7 @@ EXCLUDE_PREFIXES = (
 )
 
 REQUIRED_FILES = {
+    f"{PLUGIN_DIR_NAME}/360viewer/static/gpx_info.js",
     f"{PLUGIN_DIR_NAME}/environment_diagnostics.py",
     f"{PLUGIN_DIR_NAME}/viewer_runtime.py",
     f"{PLUGIN_DIR_NAME}/metadata.txt",

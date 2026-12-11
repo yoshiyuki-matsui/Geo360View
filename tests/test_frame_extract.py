@@ -10,6 +10,7 @@ import tempfile
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from config import GPX_EVENT_NAVIGATION
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -245,7 +246,7 @@ class MarkingNavigationTests(unittest.TestCase):
                    and node.name in names]
         extracted = ast.Module(body=[ast.ClassDef(name="NavigationUnderTest", bases=[],
                                                 keywords=[], body=methods, decorator_list=[])], type_ignores=[])
-        namespace = {"os": os, "QTimer": Mock()}
+        namespace = {"os": os, "QTimer": Mock(), "GPX_EVENT_NAVIGATION": GPX_EVENT_NAVIGATION}
         exec(compile(ast.fix_missing_locations(extracted), "main.py", "exec"), namespace)
         self.target = namespace["NavigationUnderTest"]()
         self.display_method = self.target.displayFrame

@@ -4,6 +4,7 @@ from qgis.PyQt.QtCore import QThread, pyqtSignal
 from .video_frames import open_video_capture
 
 from .TenkakuNinja.geo_util import (
+    gpx_overlay_details,
     interpolate_gpx_to_frames,
     read_gpx,
     time_to_frame,
@@ -14,7 +15,7 @@ class Geo360View(QThread):
     """重いGPX/動画同期処理をQGIS UIスレッドから分離して実行する。"""
 
     progress = pyqtSignal(int)
-    finished = pyqtSignal(object)
+    finished = pyqtSignal(object, object)
     error = pyqtSignal(str)
 
     def __init__(self, gpx_path, video_path, frame_shift=0):
@@ -34,7 +35,7 @@ class Geo360View(QThread):
                 self.error.emit(f"OpenCV (cv2) is not available in QGIS Python: {e}")
                 return
 
-            gpx_points, gpx_info = read_gpx(self.gpx_path, diagnostics=True)
+            gpx_points, gpx_info = read_gpx(self.gpx_path, diagnostics=True, include_overlay=True)
             if len(gpx_points) < 2:
                 message = (
                     f"GPX track needs at least two timestamped points. "
@@ -91,7 +92,7 @@ class Geo360View(QThread):
                 if frame_num % 1000 == 0 or frame_num == total_frames - 1:
                     self.progress.emit(int(((frame_num + 1) / total) * 100))
 
-            self.finished.emit(rows)
+            self.finished.emit(rows, gpx_overlay_details(rows, gpx_points, gpx_info, fps))
 
         except Exception as e:
             self.error.emit(str(e))

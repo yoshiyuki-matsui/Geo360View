@@ -39,6 +39,8 @@
   let krpanoImageLoaded = false;
   let debugLogVisible = false;
   let radarHudVisible = true;
+  const gpxOverlay = window.createGpxInfoOverlay(bootstrap.gpx_info);
+  let navigationRequest = 0;
   let viewHoldEnabled = false;
   let lastViewDebug = null;
   let navigationState = {
@@ -333,21 +335,6 @@
     );
   }
 
-  function referenceSummary(reference) {
-    if (!reference || typeof reference !== "object") {
-      return "";
-    }
-    const parts = [];
-    if (reference.label) {
-      parts.push(`Reference: ${reference.label}`);
-    }
-    const distance = Number(reference.distance_m);
-    if (Number.isFinite(distance)) {
-      parts.push(`distance: ${distance.toFixed(1)} m`);
-    }
-    return parts.join("  ");
-  }
-
   function loadSnapshotImage(src) {
     return new Promise((resolve, reject) => {
       const image = new Image();
@@ -357,30 +344,7 @@
     });
   }
 
-  function drawSnapshotFooter(ctx, width, height, current) {
-    const lines = [
-      `video: ${current.video || ""}`,
-      `frame_index: ${current.frame_index}`,
-      referenceSummary(navigationState.reference)
-    ].filter(Boolean);
-    if (!lines.length) {
-      return;
-    }
-    ctx.save();
-    ctx.font = "14px Arial, sans-serif";
-    ctx.textBaseline = "top";
-    const lineHeight = 20;
-    const boxHeight = lines.length * lineHeight + 14;
-    ctx.fillStyle = "rgba(0, 0, 0, 0.64)";
-    ctx.fillRect(12, height - boxHeight - 12, Math.min(width - 24, 620), boxHeight);
-    ctx.fillStyle = "#f7f7f7";
-    lines.forEach((line, index) => {
-      ctx.fillText(line, 22, height - boxHeight - 2 + index * lineHeight);
-    });
-    ctx.restore();
-  }
-
-  async function buildSnapshotDataUrl() {
+  async function buildSnapshotDataUrl(current, reference, gpxInfo) {
     const stageRect = panoStage.getBoundingClientRect();
     const cssWidth = Math.max(1, Math.round(stageRect.width));
     const cssHeight = Math.max(1, Math.round(stageRect.height));
@@ -394,11 +358,11 @@
     ctx.fillRect(0, 0, width, height);
 
     if (isFlatProjection()) {
-      const frameImage = await loadSnapshotImage(`${frameImageUrl(state.video, state.frame_index)}?snapshot=${Date.now()}`);
+      const frameImage = await loadSnapshotImage(`${frameImageUrl(current.video, current.frame_index)}?snapshot=${Date.now()}`);
       drawImageCover(ctx, frameImage, width, height);
     } else {
       const sourceCanvas = pano.querySelector("canvas");
-      if (!sourceCanvas) {
+      if (!sourceCanvas || !krpanoImageLoaded) {
         throw new Error("viewer canvas is not ready");
       }
       ctx.drawImage(sourceCanvas, 0, 0, width, height);
@@ -406,7 +370,7 @@
 
     ctx.save();
     ctx.scale(width / cssWidth, height / cssHeight);
-    drawSnapshotFooter(ctx, cssWidth, cssHeight, readKrpanoView() || state);
+    gpxOverlay.drawSnapshotFooter(ctx, cssWidth, cssHeight, current, reference, gpxInfo);
     ctx.restore();
     return canvas.toDataURL("image/jpeg", SNAPSHOT_JPEG_QUALITY);
   }
@@ -420,11 +384,15 @@
     snapshotButton.textContent = "Saving...";
     try {
       const current = currentSessionState();
-      const imageData = await buildSnapshotDataUrl();
+      const reference = navigationState.reference || null;
+      const framePosition = navigationState.frame_position || current.frame_position || state.frame_position || null;
+      const gpxInfo = gpxOverlay.snapshotInfo();
+      const imageData = await buildSnapshotDataUrl(current, reference, gpxInfo);
       const payload = Object.assign({}, current, {
         image_data: imageData,
-        reference: navigationState.reference || null,
-        frame_position: navigationState.frame_position || current.frame_position || state.frame_position || null
+        reference,
+        frame_position: framePosition,
+        gpx_info: gpxInfo,
       });
       const response = await fetch("/api/snapshot", {
         method: "POST",
@@ -1848,6 +1816,11 @@
     state.radar = nextRadar;
     state.targets = nextTargets;
     state.target = nextTarget || (nextTargets.length ? nextTargets[nextTargets.length - 1] : null);
+    state.frame_position = nextState.frame_position || null;
+    navigationState.frame_position = state.frame_position;
+    navigationState.reference = null;
+    gpxOverlay.setInfo(nextState.gpx_info);
+    updateReferenceOverlay();
     updateReadout(state);
     updateBrowserUrl(nextVideo, nextFrame);
     krpanoImageLoaded = false;
@@ -1957,7 +1930,9 @@
     const currentView = readKrpanoView() || state;
     const nextState = Object.assign({}, currentView, {
       video: state.video,
-      frame_index: nextFrame
+      frame_index: nextFrame,
+      frame_position: null,
+      gpx_info: null
     });
     if (!loadFrameInPlace(nextState)) {
       await postViewerState(true);
@@ -1971,6 +1946,8 @@
   }
 
   async function refreshNavigation(video, frameIndex) {
+    const request = ++navigationRequest;
+    const gpxRevision = gpxOverlay.revision;
     const response = await fetch(navigationUrl(video, frameIndex), {
       cache: "no-store"
     }).catch(() => null);
@@ -1979,7 +1956,7 @@
     }
 
     const payload = await response.json().catch(() => null);
-    if (!payload) {
+    if (!payload || request !== navigationRequest || !sameFrame(payload, state)) {
       return;
     }
 
@@ -1991,6 +1968,9 @@
       frame_position: payload.frame_position || state.frame_position || navigationState.frame_position || null
     };
     updateReferenceOverlay();
+    if (gpxRevision === gpxOverlay.revision) {
+      gpxOverlay.setInfo(payload.gpx_info);
+    }
     updateNavigationButtons();
   }
 
@@ -2024,6 +2004,9 @@
     }
 
     updateRadarState(session.radar);
+    if (Object.hasOwn(session, "gpx_info")) {
+      gpxOverlay.setInfo(session.gpx_info);
+    }
     updateCameraHeight(session.viewer_camera_height_m);
     state.viewer_projection = normalizeViewerProjection(session.viewer_projection || state.viewer_projection);
     state.viewer_flat_hfov_deg = normalizeFovDeg(session.viewer_flat_hfov_deg || state.viewer_flat_hfov_deg, 70);

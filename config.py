@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Any
 
 
-NAVIGATION_MODES = {"frame", "layer", "kp", "marking", "picked", "detect"}
+GPX_EVENT_NAVIGATION = {"observation": "gpx_observation", "acceleration": "gpx_acceleration"}
+NAVIGATION_MODES = {"frame", "layer", "kp", "marking", "picked", "detect", *GPX_EVENT_NAVIGATION.values()}
 RADAR_OFFSETS = {0, 90, 180, 270}
 
 

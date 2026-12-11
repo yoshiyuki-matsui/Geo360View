@@ -519,17 +519,34 @@ class ViewerControllerMixin:
             "viewer_psv_max_fov_deg": self.viewer_psv_max_fov_deg,
         }
         try:
-            lat, lon, _feature = self.framePosition(frame_num)
+            lat, lon, feature = self.framePosition(frame_num)
         except Exception as e:
             self.viewerDebugPrint(f"360Viewer frame position payload failed: {e}")
             lat = None
             lon = None
+            feature = None
         if lat is not None and lon is not None:
             payload["frame_position"] = {
                 "latitude": float(lat),
                 "longitude": float(lon),
                 "source": "qgis_frame_position",
             }
+        if feature is not None:
+            timestamp = self.targetFeatureValue(feature, "timestamp")
+            details_json = self.targetFeatureValue(feature, "gpx_details")
+            details = {}
+            if isinstance(details_json, str) and details_json:
+                try:
+                    details = json.loads(details_json)
+                except ValueError:
+                    details = {}
+            if not isinstance(details, dict):
+                details = {}
+            if hasattr(timestamp, "isValid") and timestamp.isValid():
+                details["timestamp"] = timestamp.toUTC().toString("yyyy-MM-dd'T'HH:mm:ss.zzz'Z'")
+            details["latitude"] = self.targetFeatureFloat(feature, "latitude")
+            details["longitude"] = self.targetFeatureFloat(feature, "longitude")
+            payload["gpx_info"] = details
         radar_payload = self.viewerRadarHudPayload(frame_num)
         if radar_payload:
             payload["radar"] = radar_payload
